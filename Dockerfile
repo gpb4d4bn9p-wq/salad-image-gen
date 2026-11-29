@@ -22,8 +22,17 @@ RUN pip install --no-cache-dir -r requirements.txt
 COPY server.py .
 RUN mkdir -p /models
 
+# SaladCloud Job Queue worker (v0.7.0): polls the queue and POSTs each
+# job's input to this app at the configured port/path (8000, "/").
+ADD https://github.com/SaladTechnologies/salad-cloud-job-queue-worker/releases/download/v0.7.0/salad-http-job-queue-worker_x86_64.tar.gz /tmp/worker.tar.gz
+RUN tar -xzf /tmp/worker.tar.gz -C /usr/local/bin salad-http-job-queue-worker \
+    && rm /tmp/worker.tar.gz && chmod +x /usr/local/bin/salad-http-job-queue-worker
+
+COPY run.sh .
+RUN chmod +x run.sh
+
 # MODEL_URL: direct download URL of the base checkpoint (safetensors).
 # MODEL_NAME: local filename to save it as.
 ENV MODEL_URL="" MODEL_NAME="model.safetensors" PORT=8000
 EXPOSE 8000
-CMD ["sh", "-c", "uvicorn server:app --host 0.0.0.0 --port ${PORT}"]
+CMD ["sh", "run.sh"]
