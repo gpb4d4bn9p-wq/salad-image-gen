@@ -55,13 +55,14 @@ HF_REPO = "Comfy-Org/MOSS-Image"
 
 # Repo-relative paths inside Comfy-Org/MOSS-Image; hf_hub_download with
 # local_dir=<ComfyUI>/models lands each file at models/<repo path>.
-# The text encoder is the int8_convrot variant: the bf16 encoder is
-# 19.3GB and the anonymous HF download from a Salad node proved far too
-# slow (v1 boot stalled >55 min on the first file). int8 TE is an
-# official Comfy-Org variant and halves the boot download to ~20GB.
+# Both main weights are bf16 — the model card's reference config. The
+# int8_convrot TE used in v2-v4 is a quantized checkpoint that needs
+# comfy_kitchen, whose CUDA backend aborts at import on Salad nodes
+# (see Dockerfile note); with hf_xet the bf16 TE's 19.3GB downloads in
+# ~3 minutes, so the quantized variant is no longer needed.
 MODEL_FILES = [
     "diffusion_models/moss_image_base_bf16.safetensors",
-    "text_encoders/qwen3.5_9b_int8_convrot.safetensors",
+    "text_encoders/qwen3.5_9b_bf16.safetensors",
     "vae/flux2-vae_small.safetensors",
 ]
 
@@ -208,7 +209,7 @@ class SnapJob(BaseModel):
     fidelity: float = 1.0
     unet_name: str = "moss_image_base_bf16.safetensors"
     unet_url: str = ""
-    clip_name: str = "qwen3.5_9b_int8_convrot.safetensors"
+    clip_name: str = "qwen3.5_9b_bf16.safetensors"
     output_put_url: str = ""
 
 
