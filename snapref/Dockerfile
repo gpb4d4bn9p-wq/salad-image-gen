@@ -3,7 +3,7 @@
 # node + SnapRef adapter weights baked in. The MOSS-Image model files
 # (~40GB with the int8 TE fallback) are downloaded at boot from
 # Comfy-Org/MOSS-Image on HF; Salad storage is ephemeral.
-FROM nvidia/cuda:12.4.1-runtime-ubuntu24.04
+FROM nvidia/cuda:12.8.1-runtime-ubuntu24.04
 
 ENV DEBIAN_FRONTEND=noninteractive \
     PYTHONUNBUFFERED=1 \
