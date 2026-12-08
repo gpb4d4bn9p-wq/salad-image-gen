@@ -53,13 +53,16 @@ COMFY = "http://127.0.0.1:8188"
 COMFY_DIR = "/app/ComfyUI"
 HF_REPO = "Comfy-Org/MOSS-Image"
 
-# (repo-relative path, ComfyUI model subfolder)
+# Repo-relative paths inside Comfy-Org/MOSS-Image; hf_hub_download with
+# local_dir=<ComfyUI>/models lands each file at models/<repo path>.
+# The text encoder is the int8_convrot variant: the bf16 encoder is
+# 19.3GB and the anonymous HF download from a Salad node proved far too
+# slow (v1 boot stalled >55 min on the first file). int8 TE is an
+# official Comfy-Org variant and halves the boot download to ~20GB.
 MODEL_FILES = [
-    ("diffusion_models/moss_image_base_bf16.safetensors", "diffusion_models"),
-    ("text_encoders/qwen3.5_9b_bf16.safetensors", "text_encoders"),
-    # fallback lever if the bf16 text encoder does not fit the node
-    ("text_encoders/qwen3.5_9b_int8_convrot.safetensors", "text_encoders"),
-    ("vae/flux2-vae_small.safetensors", "vae"),
+    "diffusion_models/moss_image_base_bf16.safetensors",
+    "text_encoders/qwen3.5_9b_int8_convrot.safetensors",
+    "vae/flux2-vae_small.safetensors",
 ]
 
 app = FastAPI(title="buena-comfy-snapref-salad")
@@ -71,22 +74,51 @@ def _log(msg: str) -> None:
     print(f"[comfy-shim] {msg}", flush=True)
 
 
+def _dir_size(path: str) -> int:
+    total = 0
+    for root, _dirs, files in os.walk(path):
+        for f in files:
+            try:
+                total += os.path.getsize(os.path.join(root, f))
+            except OSError:
+                pass
+    return total
+
+
 def _download_models() -> None:
     from huggingface_hub import hf_hub_download
 
-    for repo_path, sub in MODEL_FILES:
-        dest_dir = os.path.join(COMFY_DIR, "models", sub)
-        os.makedirs(dest_dir, exist_ok=True)
+    models_root = os.path.join(COMFY_DIR, "models")
+    for repo_path in MODEL_FILES:
+        dest = os.path.join(models_root, repo_path)
         name = os.path.basename(repo_path)
-        dest = os.path.join(dest_dir, name)
         if os.path.exists(dest) and os.path.getsize(dest) > 1_000_000:
             _log(f"model present: {name}")
             continue
         _log(f"downloading {repo_path} ...")
-        hf_hub_download(repo_id=HF_REPO, filename=repo_path,
-                        local_dir="/tmp/moss-dl")
-        src = os.path.join("/tmp/moss-dl", repo_path)
-        os.replace(src, dest)
+        # Download in a thread and log subtree growth every 60s so the
+        # Salad log stream shows whether bytes are actually moving
+        # (v1 stalled invisibly for ~55 min on the first file).
+        done = {}
+
+        def _dl():
+            try:
+                hf_hub_download(repo_id=HF_REPO, filename=repo_path,
+                                local_dir=models_root)
+                done["ok"] = True
+            except Exception as e:  # noqa: BLE001
+                done["error"] = f"{type(e).__name__}: {e}"
+
+        t = threading.Thread(target=_dl, daemon=True)
+        t.start()
+        dest_dir = os.path.dirname(dest)
+        while t.is_alive():
+            t.join(timeout=60)
+            if t.is_alive():
+                mb = _dir_size(dest_dir) / 2**20
+                _log(f"downloading {name}: {mb:.0f} MB so far")
+        if "error" in done:
+            raise RuntimeError(f"download failed for {name}: {done['error']}")
         _log(f"model ready: {name} ({os.path.getsize(dest)} bytes)")
 
 
@@ -148,7 +180,7 @@ class SnapJob(BaseModel):
     fidelity: float = 1.0
     unet_name: str = "moss_image_base_bf16.safetensors"
     unet_url: str = ""
-    clip_name: str = "qwen3.5_9b_bf16.safetensors"
+    clip_name: str = "qwen3.5_9b_int8_convrot.safetensors"
     output_put_url: str = ""
 
 
