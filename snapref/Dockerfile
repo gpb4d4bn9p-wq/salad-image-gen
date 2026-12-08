@@ -8,8 +8,7 @@ FROM nvidia/cuda:12.8.1-runtime-ubuntu24.04
 ENV DEBIAN_FRONTEND=noninteractive \
     PYTHONUNBUFFERED=1 \
     PIP_BREAK_SYSTEM_PACKAGES=1 \
-    HF_HOME=/models/hf-cache \
-    HF_HUB_ENABLE_HF_TRANSFER=1
+    HF_HOME=/models/hf-cache
 
 RUN apt-get update && apt-get install -y --no-install-recommends \
         python3 python3-pip git curl ca-certificates \
