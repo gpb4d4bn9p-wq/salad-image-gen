@@ -26,4 +26,4 @@ jobs:
         with:
           context: snapref
           push: true
-          tags: ghcr.io/gpb4d4bn9p-wq/salad-image-gen:comfy-snapref-v2
+          tags: ghcr.io/gpb4d4bn9p-wq/salad-image-gen:comfy-snapref-v3
