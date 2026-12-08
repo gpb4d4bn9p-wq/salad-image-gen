@@ -3,6 +3,6 @@ uvicorn
 pydantic
 requests
 huggingface_hub
-hf_transfer
+hf_xet
 onnxruntime
 pillow
