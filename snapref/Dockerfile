@@ -18,6 +18,14 @@ WORKDIR /app
 RUN git clone --depth 1 --branch v0.47.4 \
         https://github.com/comfyanonymous/ComfyUI.git ComfyUI
 RUN pip install --no-cache-dir -r ComfyUI/requirements.txt
+# v5: comfy-kitchen's prebuilt CUDA backend aborts at import on Salad
+# nodes (munmap_chunk(): invalid pointer inside torch.cuda.is_available
+# during comfy_kitchen backend registration; reproduced identically on
+# two different machines, so it is the wheel/torch combo, not a node).
+# ComfyUI's comfy/quant_ops.py treats comfy_kitchen as optional, and
+# this line loads no quantized checkpoints (bf16 UNet + bf16 TE, the
+# model card's reference config), so removing it is safe here.
+RUN pip uninstall -y comfy-kitchen || true
 
 COPY requirements.txt .
 RUN pip install --no-cache-dir -r requirements.txt
