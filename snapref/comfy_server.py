@@ -111,12 +111,15 @@ def _download_models() -> None:
 
         t = threading.Thread(target=_dl, daemon=True)
         t.start()
-        dest_dir = os.path.dirname(dest)
+        # Measure the whole models tree: with local_dir, huggingface_hub
+        # stages bytes under models/.cache before placing the final file,
+        # so watching only the destination subfolder reads 0 MB until
+        # completion (v2 logging bug, fixed here).
         while t.is_alive():
             t.join(timeout=60)
             if t.is_alive():
-                mb = _dir_size(dest_dir) / 2**20
-                _log(f"downloading {name}: {mb:.0f} MB so far")
+                mb = _dir_size(models_root) / 2**20
+                _log(f"downloading {name}: {mb:.0f} MB in models tree")
         if "error" in done:
             raise RuntimeError(f"download failed for {name}: {done['error']}")
         _log(f"model ready: {name} ({os.path.getsize(dest)} bytes)")
