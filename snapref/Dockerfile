@@ -3,7 +3,7 @@
 # node + SnapRef adapter weights baked in. The MOSS-Image model files
 # (~40GB with the int8 TE fallback) are downloaded at boot from
 # Comfy-Org/MOSS-Image on HF; Salad storage is ephemeral.
-FROM nvidia/cuda:12.8.1-runtime-ubuntu24.04
+FROM nvidia/cuda:13.0.0-runtime-ubuntu24.04
 
 ENV DEBIAN_FRONTEND=noninteractive \
     PYTHONUNBUFFERED=1 \
@@ -17,15 +17,21 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
 WORKDIR /app
 RUN git clone --depth 1 --branch v0.47.4 \
         https://github.com/comfyanonymous/ComfyUI.git ComfyUI
+# v6: align the whole stack on CUDA 13. comfy-kitchen's prebuilt CUDA
+# wheel requires a CUDA 13.0+ runtime (its PyPI page says so), but the
+# v1-v4 images paired it with a CUDA 12.8 base and an unpinned torch;
+# its backend registration then aborted at import (munmap_chunk():
+# invalid pointer inside torch.cuda.is_available) on every Salad node.
+# v5's workaround (uninstall comfy-kitchen) failed too: ComfyUI
+# v0.47.4's memory_management imports `ck` from comfy.quant_ops
+# unconditionally, so comfy-kitchen is effectively mandatory.
+# Fix: CUDA 13 base + torch pinned to the ComfyUI-recommended
+# 2.9.1+cu130 combo, installed BEFORE ComfyUI's requirements (which
+# leave torch unpinned) so the resolver keeps it.
+RUN pip install --no-cache-dir torch==2.9.1 torchvision==0.24.1 \
+        torchaudio==2.9.1 \
+        --index-url https://download.pytorch.org/whl/cu130
 RUN pip install --no-cache-dir -r ComfyUI/requirements.txt
-# v5: comfy-kitchen's prebuilt CUDA backend aborts at import on Salad
-# nodes (munmap_chunk(): invalid pointer inside torch.cuda.is_available
-# during comfy_kitchen backend registration; reproduced identically on
-# two different machines, so it is the wheel/torch combo, not a node).
-# ComfyUI's comfy/quant_ops.py treats comfy_kitchen as optional, and
-# this line loads no quantized checkpoints (bf16 UNet + bf16 TE, the
-# model card's reference config), so removing it is safe here.
-RUN pip uninstall -y comfy-kitchen || true
 
 COPY requirements.txt .
 RUN pip install --no-cache-dir -r requirements.txt
