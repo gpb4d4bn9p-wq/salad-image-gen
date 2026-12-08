@@ -125,9 +125,32 @@ def _download_models() -> None:
         _log(f"model ready: {name} ({os.path.getsize(dest)} bytes)")
 
 
-def _wait_comfy(timeout: int = 1800) -> None:
+_comfy_proc = None
+
+
+def _tail_comfy_log(path: str = "/tmp/comfyui.log") -> None:
+    # Stream the child's log file into the shim's own stdout. In v1-v3
+    # the child wrote ONLY to this file, so its banner, progress and any
+    # traceback were invisible in the Salad log stream and a dead or
+    # hung ComfyUI looked like pure silence for the full 30-min wait.
+    while not os.path.exists(path):
+        time.sleep(1)
+    with open(path, "rb") as f:
+        while True:
+            line = f.readline()
+            if line:
+                _log("[comfyui] " + line.decode("utf-8", "replace").rstrip())
+            else:
+                time.sleep(1)
+
+
+def _wait_comfy(timeout: int = 600) -> None:
     t0 = time.time()
     while time.time() - t0 < timeout:
+        if _comfy_proc is not None:
+            rc = _comfy_proc.poll()
+            if rc is not None:
+                raise RuntimeError(f"ComfyUI exited early, code {rc}")
         try:
             r = requests.get(COMFY + "/system_stats", timeout=5)
             if r.status_code == 200:
@@ -139,16 +162,18 @@ def _wait_comfy(timeout: int = 1800) -> None:
 
 
 def _boot() -> None:
+    global _comfy_proc
     try:
         _download_models()
         _log("launching ComfyUI")
-        subprocess.Popen(
-            [sys.executable, "main.py", "--listen", "127.0.0.1",
+        _comfy_proc = subprocess.Popen(
+            [sys.executable, "-u", "main.py", "--listen", "127.0.0.1",
              "--port", "8188", "--disable-auto-launch"],
             cwd=COMFY_DIR,
-            stdout=open("/tmp/comfyui.log", "ab"),
+            stdout=open("/tmp/comfyui.log", "wb"),
             stderr=subprocess.STDOUT,
         )
+        threading.Thread(target=_tail_comfy_log, daemon=True).start()
         _wait_comfy()
         _state["status"] = "ready"
         _state["model_loaded"] = True
