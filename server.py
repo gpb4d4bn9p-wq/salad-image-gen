@@ -1,16 +1,26 @@
-"""SaladCloud inference server for the buena SDXL line (v1, 2026-11-29).
+"""SaladCloud inference server for the buena SDXL line (v2, 2026-12-11).
 
 A faithful port of the Modal app's plain production paths
 (modal_app.py SDXLGen.generate):
   - txt2img with prompt_engine "sdembed" (default) or "plain"
   - img2img (plain string path, exactly as on Modal)
-  - LoRA via cross_attention_kwargs scale, loaded per job from a URL
-    and cached on the ephemeral disk by URL hash
+  - LoRA loaded per job from URLs and cached on the ephemeral disk
+    by URL hash. Two shapes, mirroring the Modal app:
+      * legacy single: `lora_url` + `lora_scale` — unnamed load,
+        strength via cross_attention_kwargs scale (unchanged v1
+        behaviour, so pre-existing jobs reproduce identically)
+      * multi: `loras`: [{"url": ..., "scale": ...}, ...] — named
+        adapters (m0, m1, ...) addressed per job with set_adapters,
+        exactly like Modal's dual_lora containers; strength comes
+        from adapter_weights, sd_embed gets lora_scale=None
+    LoRA files are always loaded via dir + weight_name: a bare file
+    path makes diffusers 0.35's load_lora_weights treat it as an HF
+    repo id (Modal pe_styled_w10 crash-loop lesson, 2026-12-01).
 NOT ported (stay on Modal): IP-Adapter, ControlNet, regional
 (Attention Couple), prompt switch, DEV-002 generate_dev002.
 
 Endpoints:
-  GET  /health   -> {"status": ..., "model_loaded": bool}
+  GET  /health   -> {"status": ..., "model_loaded": bool, ...}
   POST /generate -> job JSON; returns PNG bytes, or JSON when the job
                     carries output_put_url (PNG is PUT there instead)
   POST /         -> Salad Job Queue entry point: same job JSON in,
@@ -40,8 +50,14 @@ os.makedirs(os.path.join(MODELS_DIR, "hf-cache"), exist_ok=True)
 app = FastAPI(title="buena-sdxl-salad")
 
 _state = {"status": "booting", "pipe": None, "pipe_img2img": None,
-          "lora_loaded": None}
+          "lora_mode": None, "lora_single": None, "lora_multi": [],
+          "last_error": ""}
 _gen_lock = threading.Lock()
+
+
+class LoraSpec(BaseModel):
+    url: str
+    scale: float = 0.8
 
 
 class GenerateJob(BaseModel):
@@ -54,6 +70,7 @@ class GenerateJob(BaseModel):
     seed: int = 0
     lora_url: str = ""
     lora_scale: float = 0.8
+    loras: list[LoraSpec] = []
     prompt_engine: str = "sdembed"
     init_image_b64: str = ""
     strength: float = 0.5
@@ -117,22 +134,58 @@ def _startup() -> None:
 def health():
     return {"status": _state["status"],
             "model_loaded": _state["pipe"] is not None,
-            "lora_loaded": _state["lora_loaded"]}
+            "lora_mode": _state["lora_mode"],
+            "lora_single": _state["lora_single"],
+            "lora_multi": _state["lora_multi"],
+            "last_error": _state["last_error"]}
 
 
-def _ensure_lora(job: GenerateJob) -> None:
-    """Load the job's LoRA (cached by URL); unload when the job has none."""
+def _unload_loras() -> None:
+    if _state["lora_mode"] is not None:
+        _state["pipe"].unload_lora_weights()
+    _state["lora_mode"] = None
+    _state["lora_single"] = None
+    _state["lora_multi"] = []
+
+
+def _load_one(url: str, adapter_name: str = None) -> None:
+    """Download (cached) and load one LoRA via dir + weight_name."""
+    path = _download(url, _url_file(url, ".safetensors"))
+    kwargs = {"weight_name": os.path.basename(path)}
+    if adapter_name:
+        kwargs["adapter_name"] = adapter_name
+    _state["pipe"].load_lora_weights(os.path.dirname(path), **kwargs)
+
+
+def _ensure_loras(job: GenerateJob) -> str:
+    """Bring the pipeline's LoRA state in line with the job.
+
+    Returns the active mode: "multi", "single" or "" (none). Mirrors
+    Modal: multi jobs address named adapters with set_adapters on
+    every call; the legacy single path keeps the unnamed load +
+    cross_attention_kwargs scale behaviour of v1.
+    """
     pipe = _state["pipe"]
+    if job.loras:
+        urls = [spec.url for spec in job.loras]
+        if _state["lora_mode"] != "multi" or _state["lora_multi"] != urls:
+            _unload_loras()
+            for i, spec in enumerate(job.loras):
+                _load_one(spec.url, adapter_name=f"m{i}")
+            _state["lora_mode"] = "multi"
+            _state["lora_multi"] = urls
+        pipe.set_adapters(
+            [f"m{i}" for i in range(len(urls))],
+            adapter_weights=[spec.scale for spec in job.loras])
+        return "multi"
     want = job.lora_url or None
-    if _state["lora_loaded"] == want:
-        return
-    if _state["lora_loaded"] is not None:
-        pipe.unload_lora_weights()
-        _state["lora_loaded"] = None
-    if want:
-        path = _download(want, _url_file(want, ".safetensors"))
-        pipe.load_lora_weights(path)
-        _state["lora_loaded"] = want
+    if _state["lora_mode"] != "single" or _state["lora_single"] != want:
+        _unload_loras()
+        if want:
+            _load_one(want)
+            _state["lora_mode"] = "single"
+            _state["lora_single"] = want
+    return "single" if want else ""
 
 
 def _generate_png(job: GenerateJob) -> bytes:
@@ -142,46 +195,55 @@ def _generate_png(job: GenerateJob) -> bytes:
     if _state["pipe"] is None:
         raise HTTPException(503, f"model not ready: {_state['status']}")
     with _gen_lock:
-        _ensure_lora(job)
+        try:
+            mode = _ensure_loras(job)
+        except Exception as e:
+            _state["last_error"] = f"lora: {type(e).__name__}: {e}"
+            raise
         pipe = _state["pipe"]
         kwargs = {}
-        if job.lora_url:
+        if mode == "single":
             kwargs["cross_attention_kwargs"] = {"scale": job.lora_scale}
         generator = (torch.Generator("cuda").manual_seed(job.seed)
                      if job.seed else None)
-        if job.init_image_b64:
-            init = Image.open(io.BytesIO(
-                base64.b64decode(job.init_image_b64))).convert("RGB")
-            result = _state["pipe_img2img"](
-                prompt=job.prompt,
-                negative_prompt=job.negative_prompt or None,
-                image=init, strength=job.strength,
-                num_inference_steps=job.steps,
-                guidance_scale=job.guidance,
-                generator=generator, **kwargs)
-        elif job.prompt_engine == "sdembed":
-            from sd_embed.embedding_funcs import (
-                get_weighted_text_embeddings_sdxl)
+        try:
+            if job.init_image_b64:
+                init = Image.open(io.BytesIO(
+                    base64.b64decode(job.init_image_b64))).convert("RGB")
+                result = _state["pipe_img2img"](
+                    prompt=job.prompt,
+                    negative_prompt=job.negative_prompt or None,
+                    image=init, strength=job.strength,
+                    num_inference_steps=job.steps,
+                    guidance_scale=job.guidance,
+                    generator=generator, **kwargs)
+            elif job.prompt_engine == "sdembed":
+                from sd_embed.embedding_funcs import (
+                    get_weighted_text_embeddings_sdxl)
 
-            (pe, npe, ppe, nppe) = get_weighted_text_embeddings_sdxl(
-                pipe, prompt=job.prompt,
-                neg_prompt=job.negative_prompt or "",
-                lora_scale=job.lora_scale if job.lora_url else None)
-            result = pipe(
-                prompt_embeds=pe, negative_prompt_embeds=npe,
-                pooled_prompt_embeds=ppe, negative_pooled_prompt_embeds=nppe,
-                width=job.width, height=job.height,
-                num_inference_steps=job.steps,
-                guidance_scale=job.guidance,
-                generator=generator, **kwargs)
-        else:
-            result = pipe(
-                prompt=job.prompt,
-                negative_prompt=job.negative_prompt or None,
-                width=job.width, height=job.height,
-                num_inference_steps=job.steps,
-                guidance_scale=job.guidance,
-                generator=generator, **kwargs)
+                (pe, npe, ppe, nppe) = get_weighted_text_embeddings_sdxl(
+                    pipe, prompt=job.prompt,
+                    neg_prompt=job.negative_prompt or "",
+                    lora_scale=job.lora_scale if mode == "single" else None)
+                result = pipe(
+                    prompt_embeds=pe, negative_prompt_embeds=npe,
+                    pooled_prompt_embeds=ppe,
+                    negative_pooled_prompt_embeds=nppe,
+                    width=job.width, height=job.height,
+                    num_inference_steps=job.steps,
+                    guidance_scale=job.guidance,
+                    generator=generator, **kwargs)
+            else:
+                result = pipe(
+                    prompt=job.prompt,
+                    negative_prompt=job.negative_prompt or None,
+                    width=job.width, height=job.height,
+                    num_inference_steps=job.steps,
+                    guidance_scale=job.guidance,
+                    generator=generator, **kwargs)
+        except Exception as e:
+            _state["last_error"] = f"generate: {type(e).__name__}: {e}"
+            raise
         buf = io.BytesIO()
         result.images[0].save(buf, format="PNG")
         return buf.getvalue()
