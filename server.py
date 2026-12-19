@@ -140,12 +140,45 @@ def health():
             "last_error": _state["last_error"]}
 
 
-def _unload_loras() -> None:
-    if _state["lora_mode"] is not None:
-        _state["pipe"].unload_lora_weights()
+def _force_clear_adapters() -> None:
+    """Unconditionally clear every LoRA adapter from the pipeline.
+
+    A load that fails halfway (bad URL, unreadable file) can leave an
+    adapter name registered in PEFT while our tracked state says
+    "nothing loaded". If clearing is gated on the tracked state, the
+    stale registration is never removed and every later load of the
+    same name dies with "Adapter name m0 already in use" until the
+    process restarts (outages 2026-12-19 x3). So: always attempt the
+    unload, and explicitly delete any adapter names still listed.
+    """
+    pipe = _state["pipe"]
+    if pipe is not None:
+        try:
+            pipe.unload_lora_weights()
+        except Exception:
+            pass
+        try:
+            names = []
+            getter = getattr(pipe, "get_list_adapters", None)
+            if callable(getter):
+                listed = getter()
+                if isinstance(listed, dict):
+                    for v in listed.values():
+                        names.extend(v or [])
+                elif isinstance(listed, (list, tuple)):
+                    names.extend(listed)
+            deleter = getattr(pipe, "delete_adapters", None)
+            if names and callable(deleter):
+                deleter(list(dict.fromkeys(names)))
+        except Exception:
+            pass
     _state["lora_mode"] = None
     _state["lora_single"] = None
     _state["lora_multi"] = []
+
+
+def _unload_loras() -> None:
+    _force_clear_adapters()
 
 
 def _load_one(url: str, adapter_name: str = None) -> None:
@@ -170,8 +203,14 @@ def _ensure_loras(job: GenerateJob) -> str:
         urls = [spec.url for spec in job.loras]
         if _state["lora_mode"] != "multi" or _state["lora_multi"] != urls:
             _unload_loras()
-            for i, spec in enumerate(job.loras):
-                _load_one(spec.url, adapter_name=f"m{i}")
+            try:
+                for i, spec in enumerate(job.loras):
+                    _load_one(spec.url, adapter_name=f"m{i}")
+            except Exception:
+                # A half-finished load must not poison later jobs:
+                # clear whatever got registered, then surface the error.
+                _force_clear_adapters()
+                raise
             _state["lora_mode"] = "multi"
             _state["lora_multi"] = urls
         pipe.set_adapters(
@@ -182,7 +221,11 @@ def _ensure_loras(job: GenerateJob) -> str:
     if _state["lora_mode"] != "single" or _state["lora_single"] != want:
         _unload_loras()
         if want:
-            _load_one(want)
+            try:
+                _load_one(want)
+            except Exception:
+                _force_clear_adapters()
+                raise
             _state["lora_mode"] = "single"
             _state["lora_single"] = want
     return "single" if want else ""
