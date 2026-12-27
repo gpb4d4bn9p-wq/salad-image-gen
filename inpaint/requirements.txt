@@ -1,0 +1,16 @@
+# Mirrors the Modal image (modal_app.py) pins so the Salad container runs
+# the same inference stack: same diffusers/transformers behaviour, same
+# sd_embed weighting. torch comes from the CUDA base image's index.
+--extra-index-url https://download.pytorch.org/whl/cu124
+torch==2.5.1
+diffusers[torch]~=0.35.0
+transformers==4.57.1
+peft
+accelerate
+safetensors
+huggingface_hub
+pillow
+fastapi
+uvicorn
+requests
+git+https://github.com/xhinker/sd_embed.git@4a47f71150a22942fa606fb741a1c971d95ba56f
