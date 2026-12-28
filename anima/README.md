@@ -34,7 +34,14 @@ gen-jobs), buena-redraw and buena-inpaint are untouched.
   base 30 steps / CFG 4.0), `seed` (0 → random, reported back as
   `seed_used`), `model` ("turbo" | "base"), `sampler_name` /
   `scheduler` (euler / simple), `loras` [{url, scale}] (fetched
-  into models/loras, cached by URL hash), `output_put_url`.
+  into models/loras, cached by URL hash) or [{name, scale}] for a
+  file already present there, `output_put_url`.
+- Baked into the image: the Buena Vista Anima LoRA
+  (`anima_buena_vista_ver1.0.safetensors`, guppis49889 / Civitai
+  547941 anima_v1.0, sha256 f6d90253…). It is stored in the repo as
+  8 MiB chunks under `anima/assets/` and assembled by the
+  Dockerfile, because release-asset upload (uploads.github.com)
+  returned 401 in the build session while the Git Data API worked.
 
 ## Image
 GHCR `ghcr.io/gpb4d4bn9p-wq/salad-image-gen:anima`, built by
