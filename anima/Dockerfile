@@ -40,17 +40,24 @@ RUN pip install --no-cache-dir -r requirements.txt
 #     (guppis49889, Civitai 547941 anima_v1.0, sha256 f6d90253…)
 #   victoirepisa_anima_v1.safetensors     91,866,584 bytes
 #     (ayasesuki, Civitai 2413052 Anima, sha256 b2974802…)
+#   anima_admire_groove_ver1.0.safetensors  23,050,360 bytes
+#     (guppis49889, Civitai 1896472 anima_v1.0, sha256 6d20d3ee…;
+#      added 2026-12-28 for the duo separation test)
 COPY assets/ /tmp/lora-assets/
 RUN mkdir -p /opt/ComfyUI/models/loras \
     && cat /tmp/lora-assets/anima_buena_vista_ver1.0.safetensors.part* \
         > /opt/ComfyUI/models/loras/anima_buena_vista_ver1.0.safetensors \
     && cat /tmp/lora-assets/victoirepisa_anima_v1.safetensors.part* \
         > /opt/ComfyUI/models/loras/victoirepisa_anima_v1.safetensors \
+    && cat /tmp/lora-assets/anima_admire_groove_ver1.0.safetensors.part* \
+        > /opt/ComfyUI/models/loras/anima_admire_groove_ver1.0.safetensors \
     && rm -rf /tmp/lora-assets \
     && test "$(stat -c %s /opt/ComfyUI/models/loras/anima_buena_vista_ver1.0.safetensors)" \
         = "46012799" \
     && test "$(stat -c %s /opt/ComfyUI/models/loras/victoirepisa_anima_v1.safetensors)" \
-        = "91866584"
+        = "91866584" \
+    && test "$(stat -c %s /opt/ComfyUI/models/loras/anima_admire_groove_ver1.0.safetensors)" \
+        = "23050360"
 
 COPY server.py download_models.py run.sh ./
 RUN chmod +x run.sh
