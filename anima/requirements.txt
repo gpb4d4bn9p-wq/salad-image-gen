@@ -1,0 +1,7 @@
+# Shim-only dependencies (FastAPI front for ComfyUI). ComfyUI's own
+# requirements are installed separately in the Dockerfile.
+fastapi
+uvicorn
+requests
+pillow
+pydantic
