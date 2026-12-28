@@ -51,6 +51,7 @@ import os
 import random
 import threading
 import time
+import urllib.error
 import urllib.parse
 import urllib.request
 
@@ -205,15 +206,19 @@ def _build_workflow(job: GenerateJob, seed: int):
                          "device": "default"}},
         "3": {"class_type": "VAELoader", "inputs": {"vae_name": VAE_NAME}},
     }
-    model_src, clip_src = ["1", 0], ["2", 0]
+    model_src = ["1", 0]
+    clip_src = ["2", 0]
     for i, spec in enumerate(job.loras):
         nid = f"lora{i}"
-        wf[nid] = {"class_type": "LoraLoader",
-                   "inputs": {"model": model_src, "clip": clip_src,
+        # Model-only chaining: Anima character LoRAs (kohya
+        # networks.lora_anima) carry DiT keys only, and the official
+        # Anima template also routes its LoRA via
+        # LoraLoaderModelOnly. The CLIP path stays untouched.
+        wf[nid] = {"class_type": "LoraLoaderModelOnly",
+                   "inputs": {"model": model_src,
                               "lora_name": _ensure_lora(spec),
-                              "strength_model": spec.scale,
-                              "strength_clip": spec.scale}}
-        model_src, clip_src = [nid, 0], [nid, 0]
+                              "strength_model": spec.scale}}
+        model_src = [nid, 0]
     wf["4"] = {"class_type": "CLIPTextEncode",
                "inputs": {"clip": clip_src, "text": job.prompt}}
     wf["5"] = {"class_type": "CLIPTextEncode",
@@ -240,8 +245,12 @@ def _comfy_post(path: str, payload: dict) -> dict:
     req = urllib.request.Request(
         COMFY + path, data=json.dumps(payload).encode(),
         headers={"Content-Type": "application/json"}, method="POST")
-    with urllib.request.urlopen(req, timeout=60) as r:
-        return json.loads(r.read().decode())
+    try:
+        with urllib.request.urlopen(req, timeout=60) as r:
+            return json.loads(r.read().decode())
+    except urllib.error.HTTPError as e:
+        body = e.read().decode(errors="replace")[:2000]
+        raise RuntimeError(f"comfy POST {path} -> HTTP {e.code}: {body}")
 
 
 def _comfy_get(path: str) -> bytes:
@@ -320,9 +329,21 @@ def generate(job: GenerateJob):
 
 @app.post("/")
 async def queue_entry(request: Request):
-    """Salad Job Queue style entry: job JSON in, JSON result out."""
+    """Salad Job Queue style entry: job JSON in, JSON result out.
+
+    Errors are returned in-band ({"ok": false, "error": ...}) with
+    HTTP 200 on purpose: this org exposes no container stdout, so
+    the job output is the only error channel. A hard HTTP failure
+    would be retried by the queue worker and the error text lost.
+    """
     job = GenerateJob(**(await request.json()))
-    png, seed, elapsed = _generate(job)
+    try:
+        png, seed, elapsed = _generate(job)
+    except Exception as e:
+        _state["last_error"] = f"queue: {type(e).__name__}: {e}"
+        return JSONResponse(
+            {"ok": False, "error": f"{type(e).__name__}: {e}",
+             "comfy_log_tail": _comfy_log_tail()})
     delivered = _deliver(job, png)
     if delivered is not None:
         delivered.update({"seed_used": seed, "elapsed_s": round(elapsed, 2),
