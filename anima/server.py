@@ -34,8 +34,10 @@ Job fields:
   guidance (None -> per-model default: turbo 1.0 / base 4.0),
   seed (0 -> random; the used seed is reported back),
   model ("turbo" | "base"), sampler_name, scheduler,
-  loras [{url, scale}] (downloaded into models/loras, cached by URL
-  hash, chained as LoraLoader with strength_model=strength_clip),
+  loras [{url, scale} | {name, scale}] (url: downloaded into
+  models/loras, cached by URL hash; name: a file already present
+  there, e.g. the baked-in Buena Vista LoRA), chained as LoraLoader
+  with strength_model=strength_clip),
   output_put_url (same delivery convention as the other lines).
 
 This worker serves its own container group (buena-anima) and queue
@@ -79,7 +81,8 @@ _gen_lock = threading.Lock()
 
 
 class LoraSpec(BaseModel):
-    url: str
+    url: str = ""
+    name: str = ""
     scale: float = 0.8
 
 
@@ -173,6 +176,13 @@ def _download(url: str, dest: str) -> str:
 
 
 def _ensure_lora(spec: LoraSpec) -> str:
+    if spec.name:
+        path = os.path.join(COMFY_DIR, "models", "loras", spec.name)
+        if not (os.path.isfile(path) and os.path.getsize(path) > 0):
+            raise HTTPException(400, f"baked-in lora not found: {spec.name}")
+        return spec.name
+    if not spec.url:
+        raise HTTPException(400, "lora spec needs url or name")
     h = hashlib.sha256(spec.url.encode()).hexdigest()[:16]
     dest = os.path.join(COMFY_DIR, "models", "loras",
                         f"cache_{h}.safetensors")
