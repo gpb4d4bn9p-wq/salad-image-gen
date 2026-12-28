@@ -36,12 +36,19 @@ gen-jobs), buena-redraw and buena-inpaint are untouched.
   `scheduler` (euler / simple), `loras` [{url, scale}] (fetched
   into models/loras, cached by URL hash) or [{name, scale}] for a
   file already present there, `output_put_url`.
-- Baked into the image: the Buena Vista Anima LoRA
-  (`anima_buena_vista_ver1.0.safetensors`, guppis49889 / Civitai
-  547941 anima_v1.0, sha256 f6d90253…). It is stored in the repo as
-  8 MiB chunks under `anima/assets/` and assembled by the
+- Baked into the image: two character LoRAs —
+  `anima_buena_vista_ver1.0.safetensors` (guppis49889 / Civitai
+  547941 anima_v1.0, sha256 f6d90253…) and
+  `victoirepisa_anima_v1.safetensors` (ayasesuki / Civitai
+  2413052 Anima, sha256 b2974802…). They are stored in the repo
+  as 8 MiB chunks under `anima/assets/` and assembled by the
   Dockerfile, because release-asset upload (uploads.github.com)
-  returned 401 in the build session while the Git Data API worked.
+  returned 401 in the build session while the Git Data API
+  worked. Job LoRA specs accept {name, scale} for these.
+- LoRA jobs must chain via **LoraLoaderModelOnly** (the shim does
+  this): the model+clip LoraLoader path failed instantly for
+  every LoRA job in the first deployment, while model-only
+  chaining works for both tested LoRAs on Base and Turbo.
 
 ## Image
 GHCR `ghcr.io/gpb4d4bn9p-wq/salad-image-gen:anima`, built by
