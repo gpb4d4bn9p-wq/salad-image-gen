@@ -32,18 +32,25 @@ WORKDIR /app
 COPY requirements.txt .
 RUN pip install --no-cache-dir -r requirements.txt
 
-# Bake in the Buena Vista Anima LoRA (guppis49889, Civitai model
-# 547941 anima_v1.0). The file lives in the repo as 8 MiB chunks
-# under anima/assets/ (GitHub release-asset upload was unavailable
-# in the build session; chunks via the Git Data API were the working
-# route). Assemble and verify size: 46,012,799 bytes.
+# Bake in two Anima character LoRAs. The files live in the repo as
+# 8 MiB chunks under anima/assets/ (GitHub release-asset upload was
+# unavailable in the build session; chunks via the Git Data API were
+# the working route). Assemble and verify sizes:
+#   anima_buena_vista_ver1.0.safetensors  46,012,799 bytes
+#     (guppis49889, Civitai 547941 anima_v1.0, sha256 f6d90253…)
+#   victoirepisa_anima_v1.safetensors     91,866,584 bytes
+#     (ayasesuki, Civitai 2413052 Anima, sha256 b2974802…)
 COPY assets/ /tmp/lora-assets/
 RUN mkdir -p /opt/ComfyUI/models/loras \
     && cat /tmp/lora-assets/anima_buena_vista_ver1.0.safetensors.part* \
         > /opt/ComfyUI/models/loras/anima_buena_vista_ver1.0.safetensors \
+    && cat /tmp/lora-assets/victoirepisa_anima_v1.safetensors.part* \
+        > /opt/ComfyUI/models/loras/victoirepisa_anima_v1.safetensors \
     && rm -rf /tmp/lora-assets \
     && test "$(stat -c %s /opt/ComfyUI/models/loras/anima_buena_vista_ver1.0.safetensors)" \
-        = "46012799"
+        = "46012799" \
+    && test "$(stat -c %s /opt/ComfyUI/models/loras/victoirepisa_anima_v1.safetensors)" \
+        = "91866584"
 
 COPY server.py download_models.py run.sh ./
 RUN chmod +x run.sh
